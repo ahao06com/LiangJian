@@ -1,0 +1,18 @@
+# Build output
+/dist/
+/build/
+/bin/
+/obj/
+
+# Runtime artifacts
+/test-data/
+*.exe
+*.pdb
+*.user
+*.suo
+.vs/
+
+# Old drafts kept on disk, not part of the project
+/Rack.next.cs
+/Rack.previous.txt
+/*.ico
