@@ -101,7 +101,7 @@ partial class Rack:Window {
   count=Math.Max(1,Math.Min(3,(int)((Area.Width-32)/242)));
   int pages=(model.Notes.Count-1)/count+1;
   model.Page=Math.Max(0,Math.Min(model.Page,pages-1));
-  Width=model.Fold?489:Math.Max(793,242*count+32);Height=model.Fold?49:302;Locate();
+  Width=model.Fold?489:Math.Max(755,242*count+32);Height=model.Fold?49:302;Locate();
   if(!model.Fold){
    double w=Width;
    foreach(string col in new[]{"#755037","#E9C38D"}){
@@ -119,7 +119,7 @@ partial class Rack:Window {
     Card(model.Notes[j],j,x,47+64*f*(1-f));
    }
   }
-  var bar=new Canvas{Width=model.Fold?469:773,Height=39};
+  var bar=new Canvas{Width=model.Fold?469:735,Height=39};
   var bg=Box(stage,(Width-bar.Width)/2,-2,bar.Width,41,dark,16);bg.Child=bar;bg.Effect=Shade(3);
   var grip=Box(bar,5,4,76,32,"#00000000",8);
   grip.Cursor=Cursors.SizeAll;grip.ToolTip="拖动晾笺";
@@ -145,7 +145,7 @@ partial class Rack:Window {
    if(!bg.IsMouseCaptured)return;
    bg.ReleaseMouseCapture();e.Handled=true;Change();
   };
-  Meters(bar);var controls=Put(bar,new Canvas{Width=458,Height=39},315,0);
+  Meters(bar);var controls=Put(bar,new Canvas{Width=420,Height=39},315,0);
   if(model.Fold){
    Btn(controls,"展开 ﹀",78,7,67,light,"展开便签",Fold,13);return;
   }
@@ -156,8 +156,7 @@ partial class Rack:Window {
   Btn(controls,"›",232,6,28,light,"下一页",()=>{if(model.Page+1<pages){model.Page++;Change();Draw();}},20);
   status=Label(controls,dirty?"保存中":"已保存",268,13,11,"#B5DACD");
   Btn(controls,"收起",315,7,46,light,"收起到顶部  Esc",Fold,13);
-  Btn(controls,"×",366,6,30,light,"保存并退出",Close,18);
-  Btn(controls,"退出",402,7,46,light,"保存并退出程序",Close,13);
+  Btn(controls,"退出",366,7,46,light,"保存并退出程序",Close,13);
  }
  void Card(Paper n,int j,double x,double y){
   int c=n.Color;

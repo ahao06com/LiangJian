@@ -48,7 +48,7 @@ build.bat
 | 彩色圆点 | 换纸色（木夹同色） |
 | 卡片右上 `×` | 删除该便签 |
 | `收起` / `Esc` | 收起到顶部；点「展开 ﹀」恢复 |
-| 顶栏 `×` / `退出` | 保存并退出程序 |
+| 顶栏 `退出` | 保存并退出程序 |
 
 ## 数据与隐私
 
@@ -61,6 +61,7 @@ Rack.cs          主程序：窗口/界面绘制、便签卡片、晾衣绳、�
 Meters.cs        顶栏监控：CPU/内存/GPU 采样与展示（partial class Rack）
 Thermometer.cs   测温辅助程序：管理员权限读取联想 WMI 温度传感器，共享内存回传
 build.bat        一键构建
+tools/           图标生成器（make-icon.bat / make-icon.cs，重新生成 assets/icon.ico）
 assets/          预览图与图标
 ```
 
