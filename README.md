@@ -2,6 +2,8 @@
 
 挂在屏幕顶部的一根晾衣绳：便签纸被木夹夹在麻绳上，随手记、随手看，收起时只剩一条细细的状态条。
 
+**它是干什么的**：一款给 Windows 桌面用的轻量便签工具。五种纸色的便签挂在屏幕顶部的麻绳上，随时记下待办、想法和临时信息，不占桌面、不打断工作；顶栏顺带实时显示 CPU 占用率、内存占用率、CPU 温度和 GPU 温度，需要时扫一眼就知道机器状态。整个程序用 WPF 写成，单个 exe 不到 100 KB，纯本地离线运行——不联网、不登录、不要账号，数据只存在自己电脑上。
+
 ![晾笺预览](assets/preview.png)
 
 ## 特性
@@ -33,7 +35,7 @@
 build.bat
 ```
 
-使用系统自带的 `csc.exe` 直接编译出 `dist\LiangJian.exe`（WPF，32 KB）和 `dist\Thermometer.exe`（控制台，6 KB），不需要 Visual Studio 或 .NET SDK。
+使用系统自带的 `csc.exe` 直接编译出 `dist\LiangJian.exe`（WPF，约 90 KB）和 `dist\Thermometer.exe`（控制台，6 KB），不需要 Visual Studio 或 .NET SDK。
 
 **自测**：`dist\LiangJian.exe --test` 会在 `dist\test-data\` 跑一遍新建 / 翻页 / 收起 / 保存 / 监控采样的冒烟测试，并输出截图 `preview.png`、`fold.png`，退出码 0 表示通过。
 
