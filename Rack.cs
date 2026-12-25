@@ -1,5 +1,10 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Interop;
 using System.Xml.Serialization;
 using System.Collections.Generic;
 using System.Windows;
@@ -12,7 +17,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Threading;
 using Path=System.IO.Path;
-public class Paper { public string Body=""; public int Color; public bool Done; }
+public class Paper { public string Body=""; public string Source=""; public int Color; public bool Done; }
 public class Shelf {
  public List<Paper> Notes=new List<Paper>();
  public double Position=.5;
@@ -33,6 +38,15 @@ partial class Rack:Window {
  bool dirty;
  int count;
  List<TextBox> editors=new List<TextBox>();
+ // ---- 一键挂起 / 链接回溯 ----
+ [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr hWnd,int id,uint mods,uint vk);
+ [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd,int id);
+ const uint WM_HOTKEY=0x0312; const int HotkeyId=0x4C4A;
+ static bool testing;
+ static readonly Regex UrlRx=new Regex(@"https?://[^\s<>""'，。；：！？、（）()【】\[\]《》]+",RegexOptions.Compiled);
+ bool hotkey; IntPtr hotkeyWnd; HwndSource hotkeyHook; string opened;
+ static string clipErr="";
+ DispatcherTimer flash=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(2000)};
  static SolidColorBrush B(string hex){return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));}
  static DropShadowEffect Shade(double depth){return new DropShadowEffect{Direction=270,ShadowDepth=depth,BlurRadius=depth*2+3,Color=Colors.Black,Opacity=.23};}
  static T Put<T>(Panel p,T e,double x,double y) where T:UIElement{
@@ -88,8 +102,82 @@ partial class Rack:Window {
    if(e.Key==Key.Escape){Fold();e.Handled=true;}
    if(e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control){Add();e.Handled=true;}
   };
+  SourceInitialized+=(s,e)=>{
+   hotkeyWnd=new WindowInteropHelper(this).Handle;
+   hotkeyHook=HwndSource.FromHwnd(hotkeyWnd);
+   if(hotkeyHook!=null)hotkeyHook.AddHook(HotkeyProc);
+   hotkey=RegisterHotKey(hotkeyWnd,HotkeyId,0x0001|0x0002|0x4000,0x48);
+  };
+  Closed+=(s,e)=>{if(hotkey){UnregisterHotKey(hotkeyWnd,HotkeyId);hotkey=false;}if(hotkeyHook!=null)hotkeyHook.RemoveHook(HotkeyProc);};
+  flash.Tick+=(s,e)=>{flash.Stop();if(status!=null)status.Text=dirty?"保存中":"已保存";};
   SystemParameters.StaticPropertyChanged+=(s,e)=>{if(e.PropertyName=="WorkArea")Draw();};
   Draw();
+ }
+ IntPtr HotkeyProc(IntPtr hwnd,int msg,IntPtr wParam,IntPtr lParam,ref bool handled){
+  if(msg==WM_HOTKEY && wParam.ToInt32()==HotkeyId){handled=true;HangClipboard();}
+  return IntPtr.Zero;
+ }
+ static string ClipRead(out string html){
+  html="";
+  for(int attempt=0;attempt<3;attempt++){
+   try{
+    var data=System.Windows.Forms.Clipboard.GetDataObject();
+    if(data==null)continue;
+    string text="";
+    if(data.GetDataPresent("UnicodeText"))text=(data.GetData("UnicodeText") as string)??"";
+    if(text.Length==0 && data.GetDataPresent("Text"))text=(data.GetData("Text") as string)??"";
+    if(data.GetDataPresent("HTML Format")){
+     object h=data.GetData("HTML Format");
+     if(h is string)html=(string)h;
+     else if(h is MemoryStream)html=new StreamReader((Stream)h,Encoding.UTF8).ReadToEnd();
+     else if(h is byte[])html=Encoding.UTF8.GetString((byte[])h);
+    }
+    return text;
+   }catch(Exception ex){clipErr=ex.GetType().Name+": "+ex.Message;Thread.Sleep(80);}
+  }
+  return "";
+ }
+ static string ClipText(out string source){
+  source="";string html="";
+  string text=ClipRead(out html);
+  if(html.Length>0){var m=Regex.Match(html,"(?im)^SourceURL:\\s*(\\S+)");if(m.Success)source=m.Groups[1].Value;}
+  if(source.Length==0 && Regex.IsMatch(text.Trim(),@"^https?://\S+$"))source=text.Trim();
+  return text;
+ }
+ static string CleanSource(string s){
+  s=(s??"").Trim();
+  if(s.Length>2000 || s.IndexOf(' ')>0 || s.IndexOf('\n')>=0)return "";
+  return s.StartsWith("http://")||s.StartsWith("https://")?s:"";
+ }
+ static string FirstUrl(string body){
+  if(string.IsNullOrEmpty(body))return "";
+  var m=UrlRx.Match(body);
+  return m.Success?m.Value:"";
+ }
+ void HangText(string text,string source){
+  text=(text??"").Trim();
+  if(text.Length==0)return;
+  if(text.Length>2000)text=text.Substring(0,2000).TrimEnd()+"…";
+  model.Fold=false;
+  model.Notes.Add(new Paper{Color=model.Notes.Count%paper.Length,Body=text,Source=CleanSource(source)});
+  model.Page=(model.Notes.Count-1)/Math.Max(1,count);
+  Change();Draw();
+ }
+ void HangClipboard(){
+  string source;string text=ClipText(out source);
+  if(string.IsNullOrWhiteSpace(text)){
+   if(status!=null){status.Text="剪贴板里没有文字";flash.Stop();flash.Start();}
+   return;
+  }
+  HangText(text,source);
+ }
+ void OpenLink(string url){
+  url=(url??"").Trim().TrimEnd('.',',',';',':','!');
+  if(!(url.StartsWith("http://")||url.StartsWith("https://")))return;
+  opened=url;
+  if(testing)return;
+  try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
+  catch(Exception err){MessageBox.Show(this,"无法打开链接：\n"+url+"\n"+err.Message,"晾笺");}
  }
  void Fold(){model.Fold=!model.Fold;Change();Draw();}
  void Add(){
@@ -101,7 +189,7 @@ partial class Rack:Window {
   count=Math.Max(1,Math.Min(3,(int)((Area.Width-32)/242)));
   int pages=(model.Notes.Count-1)/count+1;
   model.Page=Math.Max(0,Math.Min(model.Page,pages-1));
-  Width=model.Fold?489:Math.Max(755,242*count+32);Height=model.Fold?49:302;Locate();
+  Width=model.Fold?489:Math.Max(817,242*count+32);Height=model.Fold?49:302;Locate();
   if(!model.Fold){
    double w=Width;
    foreach(string col in new[]{"#755037","#E9C38D"}){
@@ -119,7 +207,7 @@ partial class Rack:Window {
     Card(model.Notes[j],j,x,47+64*f*(1-f));
    }
   }
-  var bar=new Canvas{Width=model.Fold?469:735,Height=39};
+  var bar=new Canvas{Width=model.Fold?469:797,Height=39};
   var bg=Box(stage,(Width-bar.Width)/2,-2,bar.Width,41,dark,16);bg.Child=bar;bg.Effect=Shade(3);
   var grip=Box(bar,5,4,76,32,"#00000000",8);
   grip.Cursor=Cursors.SizeAll;grip.ToolTip="拖动晾笺";
@@ -145,18 +233,19 @@ partial class Rack:Window {
    if(!bg.IsMouseCaptured)return;
    bg.ReleaseMouseCapture();e.Handled=true;Change();
   };
-  Meters(bar);var controls=Put(bar,new Canvas{Width=420,Height=39},315,0);
+  Meters(bar);var controls=Put(bar,new Canvas{Width=478,Height=39},315,0);
   if(model.Fold){
    Btn(controls,"展开 ﹀",78,7,67,light,"展开便签",Fold,13);return;
   }
   Box(controls,83,12,1,17,"#617779",0);
   Btn(controls,"＋ 新笺",90,7,65,light,"挂一张新笺  Ctrl+N",Add,13);
-  Btn(controls,"‹",160,6,28,light,"上一页",()=>{if(model.Page>0){model.Page--;Change();Draw();}},20);
-  Label(controls,(model.Page+1)+" / "+pages,191,12,12,light);
-  Btn(controls,"›",232,6,28,light,"下一页",()=>{if(model.Page+1<pages){model.Page++;Change();Draw();}},20);
-  status=Label(controls,dirty?"保存中":"已保存",268,13,11,"#B5DACD");
-  Btn(controls,"收起",315,7,46,light,"收起到顶部  Esc",Fold,13);
-  Btn(controls,"退出",366,7,46,light,"保存并退出程序",Close,13);
+  Btn(controls,"粘贴挂起",160,7,66,light,"把剪贴板里的文字挂成新便签  全局热键 Ctrl+Alt+H",HangClipboard,12);
+  Btn(controls,"‹",230,6,28,light,"上一页",()=>{if(model.Page>0){model.Page--;Change();Draw();}},20);
+  Label(controls,(model.Page+1)+" / "+pages,261,12,12,light);
+  Btn(controls,"›",296,6,28,light,"下一页",()=>{if(model.Page+1<pages){model.Page++;Change();Draw();}},20);
+  status=Label(controls,dirty?"保存中":"已保存",329,13,11,"#B5DACD");
+  Btn(controls,"收起",375,7,46,light,"收起到顶部  Esc",Fold,13);
+  Btn(controls,"退出",426,7,46,light,"保存并退出程序",Close,13);
  }
  void Card(Paper n,int j,double x,double y){
   int c=n.Color;
@@ -164,6 +253,14 @@ partial class Rack:Window {
   var sheet=Box(card,0,0,222,207,paper[c],5);sheet.Effect=Shade(4);
   Box(card,0,0,222,8,"#15FFFFFF",4);
   Label(card,"NO. "+(j+1).ToString("00"),14,14,11,ink).FontWeight=FontWeights.SemiBold;
+  if(!string.IsNullOrEmpty(n.Source)){
+   string host;
+   try{host=new Uri(n.Source).Host;}catch{host="来源";}
+   if(host.StartsWith("www."))host=host.Substring(4);
+   if(host.Length>15)host=host.Substring(0,14)+"…";
+   var chip=Btn(card,"↗ "+host,62,8,114,ink,"来源："+n.Source+"\n点一下在浏览器里打开（回溯到原文）",()=>OpenLink(n.Source),11);
+   chip.Background=B("#18253F40");
+  }
   Btn(card,"×",184,7,28,ink,"摘掉这张便签",()=>{
    if(n.Body.Length>0 && MessageBox.Show(this,"确定删除第 "+(j+1)+" 张便签？","摘下便签",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    model.Notes.Remove(n);if(model.Notes.Count==0)model.Notes.Add(new Paper());
@@ -177,6 +274,14 @@ partial class Rack:Window {
   TextBlock.SetLineHeight(t,24); editors.Add(t);
   hint.Visibility=t.Text.Length==0?Visibility.Visible:Visibility.Hidden;
   t.TextChanged+=(s,e)=>{n.Body=t.Text;hint.Visibility=t.Text.Length==0?Visibility.Visible:Visibility.Hidden;Change();};
+  if(FirstUrl(n.Body).Length>0){
+   t.ToolTip="按住 Ctrl 点击文字里的链接即可打开";
+   t.PreviewMouseLeftButtonUp+=(s,e)=>{
+    if((Keyboard.Modifiers&ModifierKeys.Control)==0)return;
+    int at=t.CaretIndex;
+    foreach(Match m in UrlRx.Matches(t.Text))if(at>=m.Index && at<=m.Index+m.Length){OpenLink(m.Value);e.Handled=true;break;}
+   };
+  }
   if(n.Done){t.TextDecorations=TextDecorations.Strikethrough;t.Opacity=.62;}
   Btn(card,n.Done?"✓  已完成":"○  完成",8,171,74,ink,"切换完成状态",()=>{n.Done=!n.Done;Change();Draw();},13);
   for(int i=0;i<5;i++){
@@ -190,6 +295,7 @@ partial class Rack:Window {
  }
  [STAThread] static int Main(string[] args){
   bool test=args.Length==1 && args[0]=="--test";
+  testing=test;
   if(test)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","meter-test.xml");
   bool first;
   using(var mutex=new Mutex(true,test?"LiangJian.Test":"LiangJian.Local.1",out first)){
@@ -201,11 +307,51 @@ partial class Rack:Window {
     r.model=new Shelf();for(int i=0;i<3;i++)r.model.Notes.Add(new Paper{Color=i});r.Draw();r.Show();r.editors[0].Text="周五前整理拍摄清单\r\n带上备用电池";r.Add();
     r.editors[0].Text="第四张";r.Fold();if(Math.Abs(r.Width-489)>1)throw new Exception("fold "+r.Width);
     r.Fold();if(!r.Save() || Read().Notes[3].Body!="第四张" || !Read().Notes[0].Body.Contains("备用电池"))throw new Exception("save");
+    if(!r.hotkey)throw new Exception("hotkey Ctrl+Alt+H");
+    if(Rack.CleanSource("javascript:alert(1)")!="" || Rack.CleanSource("https://a.example/x y")!="" || Rack.CleanSource("https://a.example/x")!="https://a.example/x")throw new Exception("source filter");
+    if(Rack.FirstUrl("参考 https://example.com/a。后面")!="https://example.com/a")throw new Exception("url regex");
+    r.OpenLink("https://example.com/open");if(r.opened!="https://example.com/open")throw new Exception("open");
+    string oldClip=null;bool hadClip=false;
+    try{if(System.Windows.Forms.Clipboard.ContainsText()){oldClip=System.Windows.Forms.Clipboard.GetText();hadClip=true;}}catch(Exception){}
+    try{
+     System.Windows.Forms.Clipboard.SetText("摘录：截图里那段话");
+     r.HangClipboard();
+     System.Windows.Forms.Clipboard.SetText("https://example.com/post?id=7");
+     r.HangClipboard();
+    }catch(Exception){}
+    finally{try{if(hadClip)System.Windows.Forms.Clipboard.SetText(oldClip);}catch(Exception){}}
+    bool viaClip=r.model.Notes.Count==6;
+    if(viaClip){
+     // 网页复制：HTML 剪贴板里的 SourceURL 应记作来源
+     string fake="Version:0.9\r\nStartHTML:0000000105\r\nEndHTML:0000000220\r\nStartFragment:0000000141\r\nEndFragment:0000000180\r\nSourceURL:https://example.org/page\r\n<html><body><!--StartFragment-->网页正文摘录<!--EndFragment--></body></html>";
+     var dobj=new System.Windows.Forms.DataObject();
+     dobj.SetData("UnicodeText","网页正文摘录");
+     dobj.SetData("HTML Format",fake);
+     System.Windows.Forms.Clipboard.SetDataObject(dobj,true);
+     r.HangClipboard();
+     var web=r.model.Notes[r.model.Notes.Count-1];
+     if(web.Body!="网页正文摘录" || web.Source!="https://example.org/page")throw new Exception("web source: "+web.Source);
+     try{if(hadClip)System.Windows.Forms.Clipboard.SetText(oldClip);}catch(Exception){}
+    }
+    if(!viaClip && r.model.Notes.Count==4){
+     r.HangText("摘录：截图里那段话","");
+     r.HangText("https://example.com/post?id=7","https://example.com/post?id=7");
+    }
+    File.WriteAllText(Path.Combine(Path.GetDirectoryName(file),"hang-via.txt"),viaClip?"clipboard":"fallback | "+clipErr);
+    var hung=r.model.Notes;
+    if(hung.Count<6 || hung[4].Body!="摘录：截图里那段话" || hung[4].Source!="" || hung[5].Body!="https://example.com/post?id=7" || hung[5].Source!="https://example.com/post?id=7")throw new Exception("hang "+hung.Count+" src="+(hung.Count>5?hung[5].Source:"?"));
+    if(!r.Save())throw new Exception("save hang");
+    var saved=Read();
+    if(saved.Notes[5].Source!="https://example.com/post?id=7")throw new Exception("persist source");
     var frame=new DispatcherFrame();
     var wait=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(2500)};
     wait.Tick+=(s,e)=>{wait.Stop();frame.Continue=false;};wait.Start();Dispatcher.PushFrame(frame);
     if(r.cpu<0 || r.ram<0)throw new Exception("metrics");
-    r.model=Read();r.model.Page=0;r.Draw();r.UpdateLayout();
+    r.model=Read();r.model.Page=0;
+    r.model.Notes[0].Source="https://example.com/article";r.model.Notes[0].Body="周三前对完拍摄清单\r\n参考 https://example.com/article";
+    r.model.Notes[1].Source="https://example.org/guide";
+    r.model.Notes[2].Body="摘录：挂衣绳便签的原型\r\nhttps://example.com/post?id=7";
+    r.Draw();r.UpdateLayout();
     var bmp=new RenderTargetBitmap((int)r.Width,(int)r.Height,96,96,PixelFormats.Pbgra32);bmp.Render(r.stage);
     var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bmp));
     using(var f=File.Create(Path.Combine(Path.GetDirectoryName(file),"preview.png")))png.Save(f);

@@ -14,7 +14,7 @@ if not exist dist mkdir dist
 echo [1/2] Building LiangJian.exe...
 "%FW%\csc.exe" /nologo /target:winexe /optimize+ /codepage:65001 /win32icon:assets\icon.ico ^
   /r:"%FW%\WPF\PresentationCore.dll" /r:"%FW%\WPF\PresentationFramework.dll" /r:"%FW%\WPF\WindowsBase.dll" ^
-  /r:"%FW%\System.Xaml.dll" /r:"%FW%\System.dll" /r:"%FW%\System.Core.dll" ^
+  /r:"%FW%\System.Xaml.dll" /r:"%FW%\System.dll" /r:"%FW%\System.Core.dll" /r:"%FW%\System.Windows.Forms.dll" ^
   /out:dist\LiangJian.exe Rack.cs Meters.cs
 if errorlevel 1 goto :fail
 
