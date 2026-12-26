@@ -16,3 +16,6 @@
 /Rack.next.cs
 /Rack.previous.txt
 /*.ico
+
+# Local backup snapshots
+/versions/

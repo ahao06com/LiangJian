@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -17,7 +17,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Threading;
 using Path=System.IO.Path;
-public class Paper { public string Body=""; public string Source=""; public int Color; public bool Done; }
+public class Paper { public string Body=""; public string Source=""; public string Media=""; public int Color; public bool Done; public long DueTicks; public long Pin; }
 public class Shelf {
  public List<Paper> Notes=new List<Paper>();
  public double Position=.5;
@@ -33,6 +33,7 @@ partial class Rack:Window {
  string[] paper={"#FFF0B6","#C9EDE0","#FFD7C7","#D9E8FF","#E8DAF6"};
  string[] clips={"#D88734","#359383","#CC644E","#517DB3","#9573B2"};
  const string ink="#253F40",dark="#203D40",light="#FFFCED";
+ const double FoldWidth=489,OpenWidth=1013;
  DispatcherTimer timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(350)};
  TextBlock status;
  bool dirty;
@@ -97,9 +98,13 @@ partial class Rack:Window {
   model=File.Exists(file)?Read():new Shelf();
   if(model.Notes.Count==0){for(int i=0;i<3;i++)model.Notes.Add(new Paper{Color=i});Change();}
   timer.Tick+=(s,e)=>Save();
+  if(!testing)StartReminders();
   Closing+=(s,e)=>{if(!Save())e.Cancel=true;};
   PreviewKeyDown+=(s,e)=>{
    if(e.Key==Key.Escape){Fold();e.Handled=true;}
+   if(e.Key==Key.F && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;FindNotes();return;}
+   if(e.Key==Key.D && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenZones();return;}
+   if(e.Key==Key.O && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;OpenSorter();return;}
    if(e.Key==Key.N && Keyboard.Modifiers==ModifierKeys.Control){Add();e.Handled=true;}
   };
   SourceInitialized+=(s,e)=>{
@@ -163,14 +168,15 @@ partial class Rack:Window {
   model.Page=(model.Notes.Count-1)/Math.Max(1,count);
   Change();Draw();
  }
- void HangClipboard(){
+void HangClipboard(){
   string source;string text=ClipText(out source);
   if(string.IsNullOrWhiteSpace(text)){
-   if(status!=null){status.Text="剪贴板里没有文字";flash.Stop();flash.Start();}
+   if(HangClipboardMedia())return;
+   if(status!=null){status.Text="剪贴板里没有文字或图片";flash.Stop();flash.Start();}
    return;
   }
   HangText(text,source);
- }
+}
  void OpenLink(string url){
   url=(url??"").Trim().TrimEnd('.',',',';',':','!');
   if(!(url.StartsWith("http://")||url.StartsWith("https://")))return;
@@ -189,7 +195,7 @@ partial class Rack:Window {
   count=Math.Max(1,Math.Min(3,(int)((Area.Width-32)/242)));
   int pages=(model.Notes.Count-1)/count+1;
   model.Page=Math.Max(0,Math.Min(model.Page,pages-1));
-  Width=model.Fold?489:Math.Max(817,242*count+32);Height=model.Fold?49:302;Locate();
+  Width=model.Fold?FoldWidth:OpenWidth;Height=model.Fold?49:302;Locate();
   if(!model.Fold){
    double w=Width;
    foreach(string col in new[]{"#755037","#E9C38D"}){
@@ -200,14 +206,15 @@ partial class Rack:Window {
     var stud=Box(stage,i==0?5:w-20,39,15,15,dark,9);stud.Effect=Shade(2);
     Box(stage,i==0?9:w-16,42,6,6,"#F7CF83",4);
    }
+   var ordered=Ordered();
    for(int i=0;i<count;i++){
     int j=model.Page*count+i;if(j>=model.Notes.Count)break;
     double x=(w-count*242)/2+i*242+10;
     double f=(x+111-12)/(w-24);
-    Card(model.Notes[j],j,x,47+64*f*(1-f));
+    Card(ordered[j],j,x,47+64*f*(1-f));
    }
   }
-  var bar=new Canvas{Width=model.Fold?469:797,Height=39};
+  var bar=new Canvas{Width=Width-20,Height=39};
   var bg=Box(stage,(Width-bar.Width)/2,-2,bar.Width,41,dark,16);bg.Child=bar;bg.Effect=Shade(3);
   var grip=Box(bar,5,4,76,32,"#00000000",8);
   grip.Cursor=Cursors.SizeAll;grip.ToolTip="拖动晾笺";
@@ -233,45 +240,75 @@ partial class Rack:Window {
    if(!bg.IsMouseCaptured)return;
    bg.ReleaseMouseCapture();e.Handled=true;Change();
   };
-  Meters(bar);var controls=Put(bar,new Canvas{Width=478,Height=39},315,0);
+  Meters(bar);
   if(model.Fold){
-   Btn(controls,"展开 ﹀",78,7,67,light,"展开便签",Fold,13);return;
+   sorterButton=null;
+   var folded=Put(bar,new Canvas{Width=154,Height=39},315,0);
+   Btn(folded,"展开 ﹀",85,7,64,light,"展开便签和顶栏工具",Fold,13);return;
   }
-  Box(controls,83,12,1,17,"#617779",0);
-  Btn(controls,"＋ 新笺",90,7,65,light,"挂一张新笺  Ctrl+N",Add,13);
-  Btn(controls,"粘贴挂起",160,7,66,light,"把剪贴板里的文字挂成新便签  全局热键 Ctrl+Alt+H",HangClipboard,12);
-  Btn(controls,"‹",230,6,28,light,"上一页",()=>{if(model.Page>0){model.Page--;Change();Draw();}},20);
-  Label(controls,(model.Page+1)+" / "+pages,261,12,12,light);
-  Btn(controls,"›",296,6,28,light,"下一页",()=>{if(model.Page+1<pages){model.Page++;Change();Draw();}},20);
-  status=Label(controls,dirty?"保存中":"已保存",329,13,11,"#B5DACD");
-  Btn(controls,"收起",375,7,46,light,"收起到顶部  Esc",Fold,13);
-  Btn(controls,"退出",426,7,46,light,"保存并退出程序",Close,13);
- }
+  sorterButton=Btn(bar,"文件整理",400,7,68,light,"预览、整理或撤销文件移动  Ctrl+O",OpenSorter,13);
+  UpdateSorterButton();
+  Box(bar,470,12,1,17,"#617779",0);
+  Btn(bar,"桌面分区",473,7,66,light,"按用途查找桌面快捷方式  Ctrl+D",OpenZones,13);
+  Box(bar,540,12,1,17,"#617779",0);
+  var controls=Put(bar,new Canvas{Width=532,Height=39},457,0);
+  Btn(controls,"＋ 新笺",85,7,54,light,"挂一张新笺  Ctrl+N",Add,13);
+  Btn(controls,"粘贴挂起",139,7,58,light,"把剪贴板里的文字或图片挂成新便签  全局热键 Ctrl+Alt+H",HangClipboard,12);
+  Btn(controls,"＋ 媒体",197,7,56,light,"选一张图片或视频挂成新便签；也可右键便签添加，或把文件拖到便签上",PickMediaNew,12);
+  Btn(controls,"搜索",255,7,44,light,"搜索全部便签  Ctrl+F",FindNotes,12);
+  Btn(controls,"‹",299,6,22,light,"上一页",()=>{if(model.Page>0){model.Page--;Change();Draw();}},20);
+  Label(controls,(model.Page+1)+" / "+pages,323,12,11,light);
+  Btn(controls,"›",363,6,22,light,"下一页",()=>{if(model.Page+1<pages){model.Page++;Change();Draw();}},20);
+  status=Label(controls,dirty?"保存中":"已保存",387,13,11,"#B5DACD");
+  Btn(controls,"收起",429,7,46,light,"收起到顶部  Esc",Fold,13);
+  Btn(controls,"退出",480,7,46,light,"保存并退出程序",Close,13);
+}
  void Card(Paper n,int j,double x,double y){
   int c=n.Color;
   var card=Put(stage,new Canvas{Width=222,Height=209},x,y+9);
+  card.ContextMenu=BuildCardMenu(n);
+  card.AllowDrop=true;
+  card.DragOver+=(s,e)=>{e.Effects=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;e.Handled=true;};
+  card.Drop+=(s,e)=>{
+   var files=e.Data.GetData(DataFormats.FileDrop) as string[];
+   if(files!=null && files.Length>0){e.Handled=true;AttachFirstMedia(n,files);}
+  };
   var sheet=Box(card,0,0,222,207,paper[c],5);sheet.Effect=Shade(4);
   Box(card,0,0,222,8,"#15FFFFFF",4);
-  Label(card,"NO. "+(j+1).ToString("00"),14,14,11,ink).FontWeight=FontWeights.SemiBold;
+  ReminderButton(card,n);
+  if(string.IsNullOrEmpty(n.Source))Label(card,"NO. "+(j+1).ToString("00"),14,14,11,ink).FontWeight=FontWeights.SemiBold;
   if(!string.IsNullOrEmpty(n.Source)){
    string host;
    try{host=new Uri(n.Source).Host;}catch{host="来源";}
    if(host.StartsWith("www."))host=host.Substring(4);
    if(host.Length>15)host=host.Substring(0,14)+"…";
-   var chip=Btn(card,"↗ "+host,62,8,114,ink,"来源："+n.Source+"\n点一下在浏览器里打开（回溯到原文）",()=>OpenLink(n.Source),11);
+   var chip=Btn(card,"↗ "+host,8,8,88,ink,"来源："+n.Source+"\n点一下在浏览器里打开（回溯到原文）",()=>OpenLink(n.Source),11);
+   ((TextBlock)chip.Child).TextTrimming=TextTrimming.CharacterEllipsis;
    chip.Background=B("#18253F40");
   }
   Btn(card,"×",184,7,28,ink,"摘掉这张便签",()=>{
-   if(n.Body.Length>0 && MessageBox.Show(this,"确定删除第 "+(j+1)+" 张便签？","摘下便签",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   if((n.Body.Length>0 || n.DueTicks!=0) && MessageBox.Show(this,"确定删除第 "+(j+1)+" 张便签？","摘下便签",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   CancelNotice(n);
+   RemoveMediaFile(n);
    model.Notes.Remove(n);if(model.Notes.Count==0)model.Notes.Add(new Paper());
    Change();Draw();
   },17);
   Box(card,13,37,196,1,"#24253F40",0);
-  var hint=Label(card,"写点什么…",16,49,16,"#84665555");
+  string mediaPath=ResolveMedia(n);
+  bool hasMedia=mediaPath!=null;
+  double textW=hasMedia?95:196;
+  if(hasMedia)MediaThumb(card,n,mediaPath,115,44,95,119);
+  var hint=Label(card,"写点什么…",15,49,hasMedia?14:16,"#84665555");
   var t=Put(card,new TextBox{Text=n.Body,Background=Brushes.Transparent,Foreground=B(ink),FontSize=16,
    BorderThickness=new Thickness(0),Padding=new Thickness(0,3,0,0),AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,
-   Width=196,Height=119,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxLength=50000},13,44);
+   Width=textW,Height=119,AllowDrop=false,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxLength=50000},13,44);
   TextBlock.SetLineHeight(t,24); editors.Add(t);
+  t.ContextMenu=BuildTextMenu(t,n);
+  t.PreviewKeyDown+=(s,e)=>{
+   if(e.Key==Key.V && (Keyboard.Modifiers&ModifierKeys.Control)!=0 && ClipboardImageOnly()){
+    e.Handled=true;PasteClipboardMedia(n);
+   }
+  };
   hint.Visibility=t.Text.Length==0?Visibility.Visible:Visibility.Hidden;
   t.TextChanged+=(s,e)=>{n.Body=t.Text;hint.Visibility=t.Text.Length==0?Visibility.Visible:Visibility.Hidden;Change();};
   if(FirstUrl(n.Body).Length>0){
@@ -283,10 +320,11 @@ partial class Rack:Window {
    };
   }
   if(n.Done){t.TextDecorations=TextDecorations.Strikethrough;t.Opacity=.62;}
-  Btn(card,n.Done?"✓  已完成":"○  完成",8,171,74,ink,"切换完成状态",()=>{n.Done=!n.Done;Change();Draw();},13);
+  Btn(card,n.Done?"✓ 完成":"○ 完成",4,171,56,ink,"完成后取消提醒",()=>{n.Done=!n.Done;CancelNotice(n);Change();Draw();},12);
+  Btn(card,n.Pin>0?"已置顶":"↑ 置顶",60,171,57,n.Pin>0?"#8C3E17":ink,n.Pin>0?"取消置顶":"移到第一张",()=>TogglePin(n),12);
   for(int i=0;i<5;i++){
    int k=i;
-   var sw=Btn(card,"",100+21*i,171,21,ink,"换成"+new[]{"杏黄","薄荷","蜜桃","晴蓝","丁香"}[i],()=>{n.Color=k;Change();Draw();});
+   var sw=Btn(card,"",118+19*i,171,19,ink,"换成"+new[]{"杏黄","薄荷","蜜桃","晴蓝","丁香"}[i],()=>{n.Color=k;Change();Draw();});
    sw.Child=new Border{Width=14,Height=14,Background=B(clips[i]),CornerRadius=new CornerRadius(8),BorderBrush=B(ink),BorderThickness=new Thickness(i==c?2:0)};
   }
   var peg=Put(card,new Canvas{Width=17,Height=42,RenderTransform=new RotateTransform(j%2==0?-9:8,8,20),Effect=Shade(2)},102,-24);
@@ -294,18 +332,47 @@ partial class Rack:Window {
   Box(peg,0,15,17,5,"#55000000",1);Box(peg,4,13,9,9,"#FCE6BD",6);Box(peg,6,15,5,5,ink,4);
  }
  [STAThread] static int Main(string[] args){
-  bool test=args.Length==1 && args[0]=="--test";
+  bool heatTest=args.Length==1 && args[0]=="--test-heat";
+  bool reminderTest=args.Length==1 && args[0]=="--test-reminder";
+  bool findTest=args.Length==1 && args[0]=="--test-find";
+  bool sorterTest=args.Length==1 && args[0]=="--test-sorter";
+  bool startSorter=args.Length==1 && args[0]=="--sorter";
+  bool zoneTest=args.Length==1 && args[0]=="--test-zones";
+  bool mediaTest=args.Length==1 && args[0]=="--test-media";
+  bool test=zoneTest || sorterTest || findTest || heatTest || reminderTest || mediaTest || (args.Length==1 && args[0]=="--test");
   testing=test;
   if(test)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","meter-test.xml");
+  if(zoneTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","zones-test.xml");
+  if(findTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","find-test.xml");
+  if(reminderTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","reminder-test.xml");
+  if(sorterTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","sorter-test.xml");
+  if(mediaTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","media-test.xml");
   bool first;
+  using(var wake=new EventWaitHandle(false,EventResetMode.AutoReset,test?null:"LiangJian.OpenSorter.1"))
   using(var mutex=new Mutex(true,test?"LiangJian.Test":"LiangJian.Local.1",out first)){
-   if(!first)return 0;
+   if(!first){if(startSorter)wake.Set();return test?2:0;}
    try{
+    if(test)Directory.CreateDirectory(Path.GetDirectoryName(file));
     var app=new Application();var r=new Rack();
+    if(zoneTest){r.TestZones();return 0;}
+    if(mediaTest){r.TestMedia();return 0;}
+    if(sorterTest){r.TestSorter();return 0;}
+    if(findTest){r.TestFind();return 0;}
+    if(reminderTest){r.TestReminders();return 0;}
+    if(heatTest){r.TestHeat();return 0;}
     r.StartMeters();
-    if(!test)return app.Run(r);
+    if(!test && args.Length==1 && args[0]=="--measure")r.Loaded+=(s,e)=>r.Enable();
+    if(!test){
+     app.ShutdownMode=ShutdownMode.OnMainWindowClose;
+     if(args.Length==1 && args[0]=="--zones")r.Loaded+=(s,e)=>r.OpenZones();
+     if(startSorter)r.Loaded+=(s,e)=>r.OpenSorter();
+     var listener=ThreadPool.RegisterWaitForSingleObject(wake,(s,t)=>{
+      if(!r.Dispatcher.HasShutdownStarted)r.Dispatcher.BeginInvoke(new Action(r.OpenSorter));
+     },null,Timeout.Infinite,false);
+     try{return app.Run(r);}finally{listener.Unregister(null);}
+    }
     r.model=new Shelf();for(int i=0;i<3;i++)r.model.Notes.Add(new Paper{Color=i});r.Draw();r.Show();r.editors[0].Text="周五前整理拍摄清单\r\n带上备用电池";r.Add();
-    r.editors[0].Text="第四张";r.Fold();if(Math.Abs(r.Width-489)>1)throw new Exception("fold "+r.Width);
+    r.editors[0].Text="第四张";r.Fold();if(Math.Abs(r.Width-FoldWidth)>1)throw new Exception("fold "+r.Width);
     r.Fold();if(!r.Save() || Read().Notes[3].Body!="第四张" || !Read().Notes[0].Body.Contains("备用电池"))throw new Exception("save");
     if(!r.hotkey)throw new Exception("hotkey Ctrl+Alt+H");
     if(Rack.CleanSource("javascript:alert(1)")!="" || Rack.CleanSource("https://a.example/x y")!="" || Rack.CleanSource("https://a.example/x")!="https://a.example/x")throw new Exception("source filter");

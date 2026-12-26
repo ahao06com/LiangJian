@@ -6,6 +6,9 @@ class Thermometer {
  static int Main(string[] args){
   int pid;
   if(args.Length!=1 || !int.TryParse(args[0],out pid)) return 1;
+  return Measure(pid);
+ }
+ internal static int Measure(int pid){
   try{
    using(var parent=Process.GetProcessById(pid))
    using(var map=MemoryMappedFile.OpenExisting("LiangJianTemp"+pid,MemoryMappedFileRights.Write))
