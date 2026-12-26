@@ -17,7 +17,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using System.Threading;
 using Path=System.IO.Path;
-public class Paper { public string Body=""; public string Source=""; public string Media=""; public int Color; public bool Done; public long DueTicks; public long Pin; }
+public class Paper { public string Body=""; public string Source=""; public string Media=""; public int Color; public bool Done; public long DueTicks; public long Pin; public int Sound; }
 public class Shelf {
  public List<Paper> Notes=new List<Paper>();
  public double Position=.5;
@@ -113,7 +113,7 @@ partial class Rack:Window {
    if(hotkeyHook!=null)hotkeyHook.AddHook(HotkeyProc);
    hotkey=RegisterHotKey(hotkeyWnd,HotkeyId,0x0001|0x0002|0x4000,0x48);
   };
-  Closed+=(s,e)=>{if(hotkey){UnregisterHotKey(hotkeyWnd,HotkeyId);hotkey=false;}if(hotkeyHook!=null)hotkeyHook.RemoveHook(HotkeyProc);};
+  Closed+=(s,e)=>{Chime.Stop();if(hotkey){UnregisterHotKey(hotkeyWnd,HotkeyId);hotkey=false;}if(hotkeyHook!=null)hotkeyHook.RemoveHook(HotkeyProc);};
   flash.Tick+=(s,e)=>{flash.Stop();if(status!=null)status.Text=dirty?"保存中":"已保存";};
   SystemParameters.StaticPropertyChanged+=(s,e)=>{if(e.PropertyName=="WorkArea")Draw();};
   Draw();
@@ -341,6 +341,7 @@ void HangClipboard(){
   bool mediaTest=args.Length==1 && args[0]=="--test-media";
   bool test=zoneTest || sorterTest || findTest || heatTest || reminderTest || mediaTest || (args.Length==1 && args[0]=="--test");
   testing=test;
+  Chime.Muted=test;
   if(test)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","meter-test.xml");
   if(zoneTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","zones-test.xml");
   if(findTest)file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data","find-test.xml");

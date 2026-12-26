@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -74,7 +75,25 @@ partial class Rack {
   Choice(quick,"10 分钟后",()=>fill(DateTime.Now.AddMinutes(10)));
   Choice(quick,"1 小时后",()=>fill(DateTime.Now.AddHours(1)));
   Choice(quick,"明早 9 点",()=>fill(DateTime.Today.AddDays(1).AddHours(9)));
-  var help=new TextBlock{Text="按本机时间提醒一次，格式 "+format,FontSize=12,Margin=new Thickness(0,12,0,0),Foreground=B("#80502C")};
+  int sound=Math.Max(0,Math.Min(Chime.Names.Length-1,n.Sound));
+  var soundRow=Row(panel);
+  soundRow.Margin=new Thickness(0,10,0,0);
+  soundRow.Children.Add(new TextBlock{Text="提醒音",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0),Foreground=B("#80502C")});
+  var soundButtons=new List<Button>();
+  Action refreshSound=()=>{
+   for(int i=0;i<soundButtons.Count;i++){
+    soundButtons[i].Background=B(i==sound?dark:"#E3ECE5");
+    soundButtons[i].Foreground=B(i==sound?light:ink);
+   }
+  };
+  for(int i=0;i<Chime.Names.Length;i++){
+   int k=i;
+   var sb=Choice(soundRow,Chime.Names[i],()=>{sound=k;refreshSound();Chime.Preview(sound);},false);
+   sb.Padding=new Thickness(8,4,8,4);sb.Margin=new Thickness(0,0,5,0);
+   soundButtons.Add(sb);
+  }
+  refreshSound();
+  var help=new TextBlock{Text="点提醒音可试听。到点会弹窗并循环响铃，弹窗里可停止；时间格式 "+format,FontSize=12,Margin=new Thickness(0,10,0,0),Foreground=B("#80502C"),TextWrapping=TextWrapping.Wrap};
   panel.Children.Add(help);
   var actions=Row(panel);
   Choice(actions,"保存提醒",()=>{
@@ -84,10 +103,11 @@ partial class Rack {
    if(due<=DateTime.Now){
     help.Text="请输入未来时间，例如 "+DateTime.Today.AddDays(1).AddHours(9).ToString(format);return;
    }
-   n.Done=false;n.DueTicks=due.Ticks;Change();Draw();win.Close();
+   n.Done=false;n.DueTicks=due.Ticks;n.Sound=sound;Change();Draw();win.Close();
   },true).IsDefault=true;
   if(n.DueTicks>0)Choice(actions,"取消提醒",()=>{CancelNotice(n);Change();Draw();win.Close();});
   Choice(actions,"返回",()=>win.Close()).IsCancel=true;
+  win.Closed+=(s,e)=>Chime.StopPreview();
   configuring=true;
   try{win.ShowDialog();}finally{configuring=false;}
  }
@@ -109,24 +129,28 @@ partial class Rack {
   if(n==null)return;
   var panel=new StackPanel{Margin=new Thickness(18)};
   var win=PanelWindow("晾笺 · 到时间了",panel);
+  win.Width=400;
   win.ShowActivated=false;
-  panel.Children.Add(new TextBlock{Text="定时提醒   "+new DateTime(n.DueTicks).ToString("MM/dd HH:mm"),FontWeight=FontWeights.Bold});
+  panel.Children.Add(new TextBlock{Text="定时提醒   "+new DateTime(n.DueTicks).ToString("MM/dd HH:mm")+(n.Sound==3?"": "　·　"+Chime.Names[Math.Max(0,Math.Min(3,n.Sound))]),FontWeight=FontWeights.Bold});
   panel.Children.Add(new ScrollViewer{MaxHeight=200,Margin=new Thickness(0,10,0,0),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
    Content=new TextBlock{Text=string.IsNullOrWhiteSpace(n.Body)?"第 "+(Ordered().IndexOf(n)+1)+" 张便签":n.Body,TextWrapping=TextWrapping.Wrap,FontSize=17}});
   var actions=Row(panel);
   Choice(actions,"知道了",()=>win.Close(),true);
+  Button stopBtn=null;
+  stopBtn=Choice(actions,"停止响铃",()=>{Chime.Stop();stopBtn.IsEnabled=false;stopBtn.Opacity=.45;});
   Choice(actions,"10 分钟后再提醒",()=>{n.DueTicks=DateTime.Now.AddMinutes(10).Ticks;win.Close();});
   Choice(actions,"完成",()=>{n.Done=true;win.Close();});
   long original=n.DueTicks;
   win.Closed+=(s,e)=>{
+   Chime.Stop();
    current=null;notice=null;
    if(!IsVisible)return;
    if(n.DueTicks==original)n.DueTicks=0;
    Change();Draw();
   };
   current=n;notice=win;win.Show();
-  if(!testing)System.Media.SystemSounds.Asterisk.Play();
- }
+  Chime.Play(n.Sound);
+}
  void TestReminders(){
   var now=new DateTime(2026,12,31,16,0,0);
   if(Suggest("明天下午三点开会",now)!=now.Date.AddDays(1).AddHours(15) ||
@@ -140,25 +164,44 @@ partial class Rack {
   model.Notes.Add(new Paper{Done=true,DueTicks=now.Ticks});
   Change();if(!Save())throw new Exception("save");
   model=Read();Draw();Show();
+  for(int kind=0;kind<2;kind++){
+   byte[] wav=Chime.BuildWav(kind);
+   if(wav==null || wav.Length<40000 || wav[0]!=(byte)'R' || wav[8]!=(byte)'W' || wav[24]!=0x22 || wav[25]!=0x56)throw new Exception("wav header "+kind);
+   bool any=false;for(int i=44;i<wav.Length-1;i+=2){if(wav[i]!=0 || wav[i+1]!=0){any=true;break;}}
+   if(!any)throw new Exception("wav silent "+kind);
+  }
+  Chime.Play(3);if(Chime.Active || Chime.LastKind!=3)throw new Exception("mute kind");
   CheckDue(now.AddSeconds(-1));if(current!=null)throw new Exception("early");
+  int plays=Chime.PlayCount;
   CheckDue(now.AddMinutes(2));if(current!=model.Notes[0])throw new Exception("missed");
+  if(Chime.PlayCount!=plays+1 || Chime.LastKind!=0 || !Chime.Active)throw new Exception("chime play");
   var buttons=(StackPanel)((StackPanel)notice.Content).Children[2];
   ((Button)buttons.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(Chime.Active)throw new Exception("chime stop");
+  ((Button)buttons.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   if(model.Notes[0].DueTicks<DateTime.Now.AddMinutes(9).Ticks)throw new Exception("snooze");
   CancelNotice(model.Notes[0]);
+  plays=Chime.PlayCount;
   CheckDue(now.AddMinutes(2));if(current!=model.Notes[1])throw new Exception("queue");
-  notice.Close();CheckDue(now.AddMinutes(2));if(current!=null)throw new Exception("repeat");
+  if(Chime.PlayCount!=plays+1 || !Chime.Active)throw new Exception("queue chime");
+  notice.Close();if(Chime.Active)throw new Exception("close stop");
+  CheckDue(now.AddMinutes(2));if(current!=null)throw new Exception("repeat");
   var sample=model.Notes[0];sample.Body="明天下午三点开会";
   Dispatcher.BeginInvoke(new Action(()=>{
    foreach(Window w in OwnedWindows){
     var panel=(StackPanel)w.Content;
-    var row=(StackPanel)panel.Children[4];
+    var srow=(StackPanel)panel.Children[3];
+    ((Button)srow.Children[2]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    var row=(StackPanel)panel.Children[5];
     ((Button)row.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     break;
    }
   }));
   Configure(sample);
-  if(sample.DueTicks!=DateTime.Today.AddDays(1).AddHours(15).Ticks)throw new Exception("dialog");
+  if(sample.DueTicks!=DateTime.Today.AddDays(1).AddHours(15).Ticks || sample.Sound!=1)throw new Exception("dialog");
+  if(Chime.LastKind!=1)throw new Exception("preview");
+  if(Chime.Active)throw new Exception("preview stop");
+  if(!Save() || Read().Notes[0].Sound!=1)throw new Exception("sound save");
   Close();
  }
 }
